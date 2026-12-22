@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forstwirtschafts-Simulator</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2f3b2f; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas {
+    width: min(100vw, calc(100vh * 1000 / 700));
+    aspect-ratio: 1000 / 700;
+    display: block;
+    touch-action: manipulation;
+  }
+</style>
+</head>
+<body>
+<canvas id="spiel" aria-label="Forstwirtschafts-Simulator"></canvas>
+
+<script>
+"use strict";
+
+// ===== Einstellungen (hier kann man das Spiel leicht verändern) =====
+const FAELL_DAUER = 1.0;      // Sekunden pro Baum mit der Axt
+const COINS_PRO_BAUM = 100;
+const PFERD_TEMPO = 220;      // Pixel pro Sekunde
+
+// ===== Spielfeld =====
+const BREITE = 1000, HOEHE = 700;
+const STRASSE = { x: 130, b: 80 };
+const WEG = { y: 285, h: 80 };
+const HAUFEN = { x: 640, y: WEG.y + WEG.h / 2 };
+const KUTSCHE_START = 530;               // Warteplatz neben dem Haufen
+const KUTSCHE_ZIEL = STRASSE.x + 130;    // Abladeplatz an der Straße
+
+const canvas = document.getElementById("spiel");
+const ctx = canvas.getContext("2d");
+
+// ===== Spielzustand =====
+const baeume = [];
+let coins = 0;
+let haufen = 0;                 // Bäume, die auf dem Haufen liegen
+let lasterLadung = 0;           // nur für die Anzeige
+let faellen = null;             // { baum, zeit }
+const kutsche = { x: KUTSCHE_START, zustand: "wartet", beladen: false };
+const fliegende = [];           // Stämme auf dem Weg zum Haufen
+const texte = [];               // aufsteigende Texte ("+100")
+let hinweis = { text: "Klicke auf einen Baum, um ihn zu fällen.", zeit: 6 };
+let maus = { x: -1, y: -1 };
+
+// Einfacher Zufall mit festem Startwert: der Wald sieht immer gleich aus
+let saat = 7;
+function zufall() {
+  saat = (saat * 16807) % 2147483647;
+  return saat / 2147483647;
+}
+
+function waldPflanzen() {
+  const reihen = [75, 150, 225, 425, 500, 575];
+  const gruen = ["#1f6b3a", "#2a7d46", "#35904f", "#46a15c"];
+  for (const y of reihen) {
+    for (let i = 0; i < 10; i++) {
+      baeume.push({
+        x: 265 + i * 75 + (zufall() - 0.5) * 16,
+        y: y + (zufall() - 0.5) * 12,
+        r: 26 + zufall() * 8,
+        farbe: gruen[Math.floor(zufall() * gruen.length)],
+        steht: true
+      });
+    }
+  }
+}
+
+function waldGesundheit() {
+  return baeume.filter(b => b.steht).length / baeume.length;
+}
+
+function zeigeHinweis(text) {
+  hinweis = { text, zeit: 3 };
+}
+
+// ===== Maus =====
+function mausPosition(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * BREITE / r.width,
+    y: (e.clientY - r.top) * HOEHE / r.height
+  };
+}
+
+function baumBei(p) {
+  return baeume.find(b => b.steht && Math.hypot(p.x - b.x, p.y - b.y) <= b.r);
+}
+
+function aufHaufen(p) {
+  return Math.abs(p.x - HAUFEN.x) < 50 && Math.abs(p.y - HAUFEN.y) < 40;
+}
+
+canvas.addEventListener("pointermove", e => { maus = mausPosition(e); });
+canvas.addEventListener("pointerleave", () => { maus = { x: -1, y: -1 }; });
+
+canvas.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;           // nur linke Maustaste
+  const p = mausPosition(e);
+  maus = p;
+
+  if (aufHaufen(p)) {
+    if (haufen === 0) zeigeHinweis("Der Haufen ist leer. Fälle zuerst einen Baum.");
+    else if (kutsche.zustand !== "wartet") zeigeHinweis("Die Kutsche ist noch unterwegs.");
+    else {
+      haufen--;
+      kutsche.beladen = true;
+      kutsche.zustand = "hin";
+    }
+    return;
+  }
+
+  const baum = baumBei(p);
+  if (baum) {
+    if (faellen) zeigeHinweis("Du kannst nur einen Baum zur Zeit fällen.");
+    else faellen = { baum, zeit: 0 };
+  }
+});
+
+// ===== Spiellogik =====
+function aktualisieren(dt) {
+  if (faellen) {
+    faellen.zeit += dt;
+    if (faellen.zeit >= FAELL_DAUER) {
+      const b = faellen.baum;
+      b.steht = false;
+      fliegende.push({ x: b.x, y: b.y, t: 0 });
+      faellen = null;
+    }
+  }
+
+  for (let i = fliegende.length - 1; i >= 0; i--) {
+    fliegende[i].t += dt / 0.5;
+    if (fliegende[i].t >= 1) {
+      fliegende.splice(i, 1);
+      haufen++;
+      if (haufen === 1) zeigeHinweis("Klicke auf den Haufen, um den Stamm auf die Kutsche zu laden.");
+    }
+  }
+
+  if (kutsche.zustand === "hin") {
+    kutsche.x -= PFERD_TEMPO * dt;
+    if (kutsche.x <= KUTSCHE_ZIEL) {
+      kutsche.x = KUTSCHE_ZIEL;
+      kutsche.beladen = false;
+      kutsche.zustand = "zurueck";
+      coins += COINS_PRO_BAUM;
+      lasterLadung++;
+      texte.push({ x: STRASSE.x + 40, y: WEG.y - 10, text: "+" + COINS_PRO_BAUM, zeit: 1.2 });
+    }
+  } else if (kutsche.zustand === "zurueck") {
+    kutsche.x += PFERD_TEMPO * dt;
+    if (kutsche.x >= KUTSCHE_START) {
+      kutsche.x = KUTSCHE_START;
+      kutsche.zustand = "wartet";
+    }
+  }
+
+  for (let i = texte.length - 1; i >= 0; i--) {
+    texte[i].zeit -= dt;
+    texte[i].y -= 35 * dt;
+    if (texte[i].zeit <= 0) texte.splice(i, 1);
+  }
+  hinweis.zeit -= dt;
+}
+
+// ===== Zeichnen =====
+function kreis(x, y, r, farbe) {
+  ctx.fillStyle = farbe;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function rechteck(x, y, b, h, farbe, radius = 0) {
+  ctx.fillStyle = farbe;
+  ctx.beginPath();
+  ctx.roundRect(x, y, b, h, radius);
+  ctx.fill();
+}
+
+function schrift(text, x, y, groesse = 18, farbe = "#222", ausrichtung = "left") {
+  ctx.fillStyle = farbe;
+  ctx.font = `bold ${groesse}px "Segoe UI", sans-serif`;
+  ctx.textAlign = ausrichtung;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+}
+
+function stamm(x, y, laenge = 60) {
+  rechteck(x - laenge / 2, y - 7, laenge, 14, "#8a5a2b", 7);
+  kreis(x + laenge / 2 - 6, y, 6, "#d9b27c");
+  kreis(x + laenge / 2 - 6, y, 2.5, "#a9773f");
+}
+
+function zeichneLandschaft() {
+  rechteck(0, 0, BREITE, HOEHE, "#e9efd9");
+
+  // Straße
+  rechteck(STRASSE.x, 0, STRASSE.b, 620, "#9a9a96");
+  ctx.strokeStyle = "#f4f4ee";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([18, 16]);
+  ctx.beginPath();
+  ctx.moveTo(STRASSE.x + STRASSE.b / 2, 0);
+  ctx.lineTo(STRASSE.x + STRASSE.b / 2, 620);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Weg in den Wald
+  rechteck(STRASSE.x + STRASSE.b, WEG.y, BREITE - STRASSE.x - STRASSE.b, WEG.h, "#c29a63");
+  for (let i = 0; i < 140; i++) {
+    kreis(225 + (i * 137) % 765, WEG.y + 8 + (i * 53) % (WEG.h - 16), 2.2, "#7a5a35");
+  }
+  schrift("Weg", 940, WEG.y + WEG.h / 2, 18, "#4a3418", "center");
+}
+
+function zeichneBaeume() {
+  const unterMaus = faellen ? null : baumBei(maus);
+  for (const b of baeume) {
+    if (!b.steht) {                       // Baumstumpf
+      kreis(b.x, b.y, 11, "#8a5a2b");
+      kreis(b.x, b.y, 8, "#d9b27c");
+      kreis(b.x, b.y, 3, "#a9773f");
+      continue;
+    }
+    const wird = faellen && faellen.baum === b;
+    const wackeln = wird ? Math.sin(faellen.zeit * 45) * 3 : 0;
+    kreis(b.x + wackeln + 3, b.y + 4, b.r, "rgba(0,0,0,0.18)");
+    kreis(b.x + wackeln, b.y, b.r, b.farbe);
+    kreis(b.x + wackeln - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.5, "rgba(255,255,255,0.13)");
+    if (b === unterMaus) {
+      ctx.strokeStyle = "#ffd23f";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r + 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  if (faellen) {                          // Fortschritt und Axt
+    const b = faellen.baum;
+    ctx.strokeStyle = "#ffd23f";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * faellen.zeit / FAELL_DAUER);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(b.x + b.r, b.y + 6);
+    ctx.rotate(-0.6 + Math.abs(Math.sin(faellen.zeit * 10)) * -0.8);
+    zeichneAxt(0, -18, 1);
+    ctx.restore();
+  }
+}
+
+function zeichneHaufen() {
+  const { x, y } = HAUFEN;
+  if (haufen > 0 && aufHaufen(maus)) rechteck(x - 50, y - 38, 100, 76, "rgba(255,210,63,0.6)", 10);
+  if (haufen === 0) {
+    ctx.strokeStyle = "#6b4a24";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.strokeRect(x - 42, y - 28, 84, 56);
+    ctx.setLineDash([]);
+  }
+  // Höchstens 6 Stämme zeichnen, die Zahl zeigt den Rest
+  const plaetze = [[-22, 18], [0, 4], [22, 18], [-11, -10], [11, -10], [0, -24]];
+  const reihenfolge = [0, 2, 1, 3, 4, 5];
+  for (let i = 0; i < Math.min(haufen, 6); i++) {
+    const [dx, dy] = plaetze[reihenfolge[i]];
+    stamm(x + dx, y + dy, 44);
+  }
+  schrift("Haufen: " + haufen, x, y + 50, 16, "#222", "center");
+}
+
+function zeichneKutsche() {
+  const x = kutsche.x, y = HAUFEN.y;
+  // Wagen
+  rechteck(x - 10, y - 16, 74, 32, "#6e4522", 4);
+  for (const rx of [x + 4, x + 50]) {
+    kreis(rx, y - 19, 9, "#333");
+    kreis(rx, y + 19, 9, "#333");
+  }
+  if (kutsche.beladen) stamm(x + 27, y, 64);
+  // Deichsel und Pferd (schaut in Fahrtrichtung zur Straße bzw. zurück)
+  ctx.strokeStyle = "#3b2a17";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x - 10, y);
+  ctx.lineTo(x - 30, y);
+  ctx.stroke();
+  const laeuft = kutsche.zustand !== "wartet";
+  const wippen = laeuft ? Math.sin(x / 8) * 2 : 0;
+  ctx.save();
+  ctx.translate(x - 48, y + wippen);
+  if (kutsche.zustand === "zurueck") ctx.scale(-1, 1);
+  rechteck(-18, -11, 36, 22, "#7b3f16", 11);       // Körper
+  rechteck(-32, -6, 18, 12, "#7b3f16", 6);         // Kopf
+  rechteck(-20, -3, 20, 6, "#2b1608", 3);          // Mähne
+  rechteck(16, -3, 14, 6, "#2b1608", 3);           // Schweif
+  ctx.restore();
+}
+
+function zeichneLaster() {
+  const x = STRASSE.x + STRASSE.b / 2;
+  rechteck(x - 26, 395, 52, 40, "#5d6670", 8);     // Führerhaus
+  rechteck(x - 19, 422, 38, 9, "#bfe3f5", 3);
+  rechteck(x - 26, 245, 52, 145, "#4a4a46", 4);    // Ladefläche
+  for (let i = 0; i < Math.min(lasterLadung, 12); i++) {
+    const spalte = i % 3, reihe = Math.floor(i / 3);
+    rechteck(x - 23 + spalte * 16, 250 + reihe * 34, 14, 31, "#8a5a2b", 6);
+    kreis(x - 16 + spalte * 16, 256 + reihe * 34, 4, "#d9b27c");
+  }
+  schrift("Laster", x, 455, 16, "#222", "center");
+}
+
+function zeichneAxt(x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  rechteck(-3, -6, 6, 36, "#a8752f", 3);
+  ctx.fillStyle = "#777e85";
+  ctx.beginPath();
+  ctx.moveTo(-4, -8);
+  ctx.lineTo(-18, -14);
+  ctx.quadraticCurveTo(-23, -2, -18, 10);
+  ctx.lineTo(-4, 4);
+  ctx.lineTo(7, 3);
+  ctx.lineTo(7, -7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function zeichneSaege(x, y) {
+  rechteck(x - 24, y - 6, 16, 20, "#a8752f", 4);
+  ctx.fillStyle = "#8a9096";
+  ctx.beginPath();
+  ctx.moveTo(x - 8, y - 4);
+  ctx.lineTo(x + 26, y);
+  for (let i = 0; i < 7; i++) {
+    ctx.lineTo(x + 26 - i * 5 - 3, y + 14);
+    ctx.lineTo(x + 26 - i * 5 - 5, y + 9);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function zeichneMotorsaege(x, y) {
+  rechteck(x - 24, y - 8, 26, 22, "#333", 7);
+  rechteck(x, y - 3, 28, 13, "#8a9096", 6);
+  ctx.strokeStyle = "#333";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(x - 12, y - 8, 9, Math.PI, 0);
+  ctx.stroke();
+}
+
+function zeichneInventar() {
+  schrift("Inventar", 20, 645, 18);
+  const felder = [
+    { name: "Samen", offen: false, bild: (x, y) => { for (let i = 0; i < 12; i++) kreis(x - 18 + (i % 4) * 12, y - 10 + Math.floor(i / 4) * 10, 3, "#2a7d46"); } },
+    { name: "Axt", offen: true, bild: (x, y) => zeichneAxt(x + 5, y - 8, 0.9) },
+    { name: "Säge", offen: false, bild: zeichneSaege },
+    { name: "Motorsäge", offen: false, bild: zeichneMotorsaege }
+  ];
+  felder.forEach((f, i) => {
+    const x = 120 + i * 105, y = 625;
+    rechteck(x, y, 100, 68, f.offen ? "#fff8dc" : "#d6d6cc", 8);
+    ctx.strokeStyle = f.offen ? "#e0a800" : "#999";   // Axt ist ausgewählt
+    ctx.lineWidth = f.offen ? 4 : 2;
+    ctx.stroke();
+    ctx.globalAlpha = f.offen ? 1 : 0.4;
+    f.bild(x + 50, y + 28);
+    ctx.globalAlpha = 1;
+    schrift(f.name, x + 50, y + 57, 14, "#222", "center");
+    if (!f.offen) {                                     // Schloss
+      rechteck(x + 80, y + 14, 14, 11, "#555", 2);
+      ctx.strokeStyle = "#555";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x + 87, y + 14, 4.5, Math.PI, 0);
+      ctx.stroke();
+    }
+  });
+}
+
+function zeichneGesundheit() {
+  const g = waldGesundheit();
+  const x = 660, y = 655, b = 300;
+  schrift("Gesundheit des Waldes: " + Math.round(g * 100) + " %", x + b / 2, y - 16, 16, "#222", "center");
+  rechteck(x, y, b, 20, "#fff", 6);
+  const farbe = g > 0.66 ? "#2e9b4a" : g > 0.33 ? "#e0a800" : "#c0392b";
+  if (g > 0) rechteck(x, y, b * g, 20, farbe, 6);
+  ctx.strokeStyle = "#555";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, b, 20);
+  schrift("schlecht", x, y + 32, 13);
+  schrift("gut", x + b, y + 32, 13, "#222", "right");
+}
+
+function zeichnen() {
+  zeichneLandschaft();
+  zeichneLaster();
+  zeichneBaeume();
+  zeichneHaufen();
+  zeichneKutsche();
+  for (const f of fliegende) {
+    stamm(f.x + (HAUFEN.x - f.x) * f.t, f.y + (HAUFEN.y - f.y) * f.t - Math.sin(f.t * Math.PI) * 60);
+  }
+  for (const t of texte) schrift(t.text, t.x, t.y, 26, "#8a6400", "center");
+
+  // Kontostand
+  rechteck(10, 10, 110, 74, "#fff8dc", 10);
+  schrift("Coins", 65, 30, 16, "#222", "center");
+  schrift("🪙 " + coins, 65, 60, 22, "#8a6400", "center");
+
+  zeichneInventar();
+  zeichneGesundheit();
+
+  if (hinweis.zeit > 0) {
+    ctx.font = 'bold 18px "Segoe UI", sans-serif';
+    const b = ctx.measureText(hinweis.text).width + 30;
+    rechteck(600 - b / 2, 8, b, 32, "rgba(30,30,30,0.85)", 16);
+    schrift(hinweis.text, 600, 25, 18, "#fff", "center");
+  }
+
+  canvas.style.cursor = baumBei(maus) || aufHaufen(maus) ? "pointer" : "default";
+}
+
+// ===== Start =====
+function groesseAnpassen() {
+  const faktor = (canvas.clientWidth / BREITE) * window.devicePixelRatio;
+  canvas.width = Math.round(BREITE * faktor);
+  canvas.height = Math.round(HOEHE * faktor);
+  ctx.setTransform(faktor, 0, 0, faktor, 0, 0);
+}
+
+let letzteZeit = performance.now();
+function spielschleife(jetzt) {
+  const dt = Math.max(0, Math.min((jetzt - letzteZeit) / 1000, 0.1));
+  letzteZeit = jetzt;
+  aktualisieren(dt);
+  zeichnen();
+  requestAnimationFrame(spielschleife);
+}
+
+waldPflanzen();
+window.addEventListener("resize", groesseAnpassen);
+groesseAnpassen();
+requestAnimationFrame(spielschleife);
+</script>
+</body>
+</html>
