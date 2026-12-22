@@ -75,7 +75,7 @@
 
 // ===== Einstellungen (hier kann man das Spiel leicht verändern) =====
 const WERKZEUG_DAUER = { axt: 1.0, saege: 0.6, motorsaege: 0.3 };   // Sekunden pro Baum
-const PREISE = { saege: 100, motorsaege: 200, foerderband: 1000, harvester: 5000, samen: 50 };
+const PREISE = { saege: 100, motorsaege: 200, foerderband: 1000, harvester: 5000, samen: 50, mittel: 100 };
 const ARBEITER_LOHN = 50;     // Coins pro Baum
 const MAX_ARBEITER = 5;
 const COINS_PRO_BAUM = 100;
@@ -83,6 +83,11 @@ const PFERD_TEMPO = 220;      // Pixel pro Sekunde
 const LASTER_PLATZ = 9;       // Stämme, bis der Laster voll ist
 const LASTER_TEMPO = 230;
 const WACHSZEIT = 20;         // Sekunden, bis aus einem Samen ein Baum wird
+
+const KAEFER_ABSTAND_NORMAL = 240;   // im Schnitt alle 240 Sekunden ein Befall
+const KAEFER_ABSTAND_LAUB = 15;      // nur noch Laubbäume: im Schnitt alle 15 Sekunden
+const KAEFER_ANSTECKEN = 15;         // Sekunden, bis ein Nachbar angesteckt wird
+const KAEFER_TOD = 40;               // Sekunden, bis ein befallener Baum stirbt
 
 // ===== Spielfeld =====
 const BREITE = 1000, HOEHE = 700;
@@ -96,7 +101,8 @@ const SHOP_KNOPF = { x: 8, y: 90, b: 108, h: 38 };
 const KARTE_KNOPF = { x: 8, y: 134, b: 108, h: 38 };
 const FELDER = [
   { id: "samen", name: "Samen" }, { id: "axt", name: "Axt" },
-  { id: "saege", name: "Säge" }, { id: "motorsaege", name: "Motorsäge" }
+  { id: "saege", name: "Säge" }, { id: "motorsaege", name: "Motorsäge" },
+  { id: "mittel", name: "Spray" }
 ];
 const feldX = i => 120 + i * 103;
 
@@ -109,6 +115,7 @@ let baeume = [];                // die Bäume des aktuellen Grundstücks
 let coins = 0;
 let haufen = 0;                 // Bäume, die auf dem Haufen liegen
 let samen = 0;
+let mittel = 0;                 // Schädlingsbekämpfer
 let werkzeug = "axt";
 const hat = { axt: true, saege: false, motorsaege: false, foerderband: false };
 const laster = { ladung: 0, y: 0, zustand: "da", warten: 0 };
@@ -136,7 +143,10 @@ function waldPflanzen(nr) {
   const reihen = [75, 150, 225, 425, 500, 575];
   for (const y of reihen) {
     for (let i = 0; i < 10; i++) {
+      const n = liste.length;
       liste.push({
+        art: (n * 7 + Math.floor(n / 10) + nr) % 6,
+        befall: null,           // Borkenkäfer: null = gesund
         x: 265 + i * 75 + (zufall() - 0.5) * 16,
         y: y + (zufall() - 0.5) * 12,
         r: 26 + zufall() * 8,
@@ -217,7 +227,8 @@ canvas.addEventListener("pointerdown", e => {
   const feld = FELDER.findIndex((f, i) => p.x >= feldX(i) && p.x <= feldX(i) + 98 && p.y >= 622 && p.y <= 690);
   if (feld >= 0) {
     const id = FELDER[feld].id;
-    if (id === "samen") zeigeHinweis(samen > 0 ? "Klicke auf einen Baumstumpf, um zu pflanzen." : "Samen gibt es im Shop (E).");
+    if (id === "mittel") mittel > 0 ? spruehen() : zeigeHinweis("Schädlingsbekämpfer gibt es im Shop (E).");
+    else if (id === "samen") zeigeHinweis(samen > 0 ? "Klicke auf einen Baumstumpf, um zu pflanzen." : "Samen gibt es im Shop (E).");
     else if (hat[id]) werkzeug = id;
     else zeigeHinweis(FELDER[feld].name + " gibt es im Shop (E).");
     return;
@@ -237,7 +248,8 @@ canvas.addEventListener("pointerdown", e => {
 
   const baum = baumBei(p);
   if (baum) {
-    if (spielerFaellt()) zeigeHinweis("Du kannst nur einen Baum zur Zeit fällen.");
+    if (baum.befall !== null && mittel > 0) spruehen();
+    else if (spielerFaellt()) zeigeHinweis("Du kannst nur einen Baum zur Zeit fällen.");
     else if (baum.besetzt) zeigeHinweis("Diesen Baum fällt schon jemand anderes.");
     else beginneFaellen(baum, "spieler", werkzeug);
     return;
@@ -266,6 +278,7 @@ const WAREN = [
   { id: "harvester", name: "Harvester", info: "Fällt von selbst Bäume" },
   { id: "arbeiter", name: "Arbeiter", info: "Arbeitet mit deinem ausgewählten Werkzeug" },
   { id: "samen", name: "Baumsamen", info: "Auf einen Baumstumpf pflanzen" },
+  { id: "mittel", name: "Schädlingsbekämpfer", info: "Vertreibt die Borkenkäfer aus dem Wald" },
   { id: "grundstueck", name: "Grundstück", info: "Auf der Karte kaufen (Q)" }
 ];
 
@@ -302,7 +315,8 @@ function shopZeichnen() {
         harvester.an ? "an" : "aus", false, () => { harvester.an = !harvester.an; });
     } else {
       const gekauft = hat[w.id];
-      zeile(w.id === "samen" && samen ? `${w.name} (du hast ${samen})` : w.name, w.info,
+      const anzahl = w.id === "samen" ? samen : w.id === "mittel" ? mittel : 0;
+      zeile(anzahl ? `${w.name} (du hast ${anzahl})` : w.name, w.info,
         gekauft ? "gekauft ✓" : PREISE[w.id] + " Coins", gekauft, () => kaufen(w));
     }
   }
@@ -317,6 +331,7 @@ function kaufen(w) {
   coins -= PREISE[w.id];
   meldung.textContent = w.name + " gekauft!";
   if (w.id === "samen") samen++;
+  else if (w.id === "mittel") mittel++;
   else if (w.id === "harvester") harvester = { x: 900, y: HAUFEN.y, an: true, ziel: null };
   else {
     hat[w.id] = true;
@@ -460,6 +475,85 @@ karte.addEventListener("pointerdown", e => { if (e.target === karte) karteSchlie
 document.getElementById("karteZu").onclick = karteSchliessen;
 document.getElementById("neustart").onclick = () => location.reload();
 
+// ===== Borkenkäfer =====
+let kaeferWarnung = false;
+
+const istLaub = b => b.art < 3;                 // Skins 0-2 sind Laubbäume, 3-5 Fichten
+const befallene = () => baeume.filter(b => b.steht && b.befall !== null);
+
+function nurNochLaub() {
+  const stehend = baeume.filter(b => b.steht);
+  return stehend.length > 0 && stehend.every(istLaub);
+}
+
+function befallen(baum) {
+  baum.befall = 0;        // Sekunden seit dem Befall
+  baum.verbreitet = 0;    // wie oft er schon einen Nachbarn angesteckt hat
+}
+
+function kaeferAktiv(dt) {
+  const krank = befallene();
+
+  // Neuer Befall: selten, aber viel häufiger, wenn nur noch Laubbäume stehen
+  const nurLaub = nurNochLaub();
+  if (nurLaub && !kaeferWarnung) zeigeHinweis("Nur noch Laubbäume: Die Borkenkäfer-Gefahr ist jetzt hoch!");
+  kaeferWarnung = nurLaub;
+  if (!krank.length) {
+    const abstand = nurLaub ? KAEFER_ABSTAND_LAUB : KAEFER_ABSTAND_NORMAL;
+    const stehend = baeume.filter(b => b.steht);
+    if (stehend.length && Math.random() < dt / abstand) {
+      befallen(stehend[Math.floor(Math.random() * stehend.length)]);
+      zeigeHinweis("Borkenkäfer! Kaufe Schädlingsbekämpfer (E) oder fälle befallene Bäume.");
+    }
+    return;
+  }
+
+  for (const b of krank) {
+    b.befall += dt;
+    if (b.befall >= KAEFER_ANSTECKEN * (b.verbreitet + 1) && b.verbreitet < 2) {
+      b.verbreitet++;
+      let nachbar = null, abstand = 110;
+      for (const n of baeume) {
+        if (!n.steht || n.befall !== null) continue;
+        const d = Math.hypot(n.x - b.x, n.y - b.y);
+        if (d < abstand) { nachbar = n; abstand = d; }
+      }
+      if (nachbar) befallen(nachbar);
+    }
+    if (b.befall >= KAEFER_TOD && !b.besetzt) {   // Baum stirbt, es gibt kein Holz
+      b.steht = false;
+      b.befall = null;
+    }
+  }
+}
+
+function spruehen() {
+  const krank = befallene();
+  if (!krank.length) { zeigeHinweis("Hier gibt es gerade keine Borkenkäfer."); return; }
+  mittel--;
+  for (const b of krank) b.befall = null;
+  zeigeHinweis("Die Borkenkäfer sind weg!");
+}
+
+function zeichneKaefer(b) {
+  oval(b.x, b.y, b.r * 0.9, b.r * 0.9, "rgba(150,75,15,0.6)");
+  for (let i = 0; i < 6; i++) {
+    const w = b.befall * (i % 2 ? 0.9 : -0.7) + i * 1.05, d = b.r * (0.3 + (i % 3) * 0.22);
+    const x = b.x + Math.cos(w) * d, y = b.y + Math.sin(w) * d;
+    oval(x, y, 4, 2.6, "#140c06", w + Math.PI / 2);
+    kreis(x - 1, y - 1, 0.9, "#8a6a4a");
+  }
+}
+
+function zeichneMittel(x, y) {
+  rechteck(x - 11, y - 8, 22, 28, verlauf(ctx, x - 11, 0, x + 11, 0, ["#1f7a35", "#5fd07a", "#1f7a35"]), 5);
+  rechteck(x - 5, y - 15, 10, 8, "#c9ccd1", 2);
+  rechteck(x - 5, y - 19, 14, 5, "#3a3a3a", 2);
+  for (const [dx, dy] of [[16, -20], [21, -15], [17, -11]]) kreis(x + dx, y + dy, 1.8, "#7fb8d8");
+  oval(x, y + 6, 5, 3.5, "#140c06");
+  linie(x - 8, y - 1, x + 8, y + 13, "#d93a2b", 3);
+}
+
 // ===== Spiellogik =====
 function naechsterBaum(von) {
   let bester = null, abstand = Infinity;
@@ -571,6 +665,7 @@ function aktualisieren(dt) {
     if (a.wer !== "spieler") a.wer.zeit = a.zeit;
     if (a.zeit >= a.dauer) {
       a.baum.steht = false;
+      a.baum.befall = null;
       a.baum.besetzt = false;
       fliegende.push({ x: a.baum.x, y: a.baum.y, t: 0 });
       const g = waldGesundheit();
@@ -580,6 +675,7 @@ function aktualisieren(dt) {
     }
   }
 
+  kaeferAktiv(dt);
   pruefeVerloren();
 
   for (const b of waelder.flatMap(w => w || [])) {
@@ -828,8 +924,8 @@ function zeichneLandschaft() {
 
 function zeichneBaeume() {
   const unterMaus = spielerFaellt() ? null : baumBei(maus);
-  baeume.forEach((b, i) => {
-    const art = SKIN.baeume[(i * 7 + Math.floor(i / 10) + aktiv) % SKIN.baeume.length];
+  baeume.forEach(b => {
+    const art = SKIN.baeume[b.art];
     if (!b.steht) {
       setze(SKIN.stumpf, b.x, b.y);
       if (b.wachstum !== null) {                        // junger Baum wächst
@@ -844,6 +940,7 @@ function zeichneBaeume() {
     const wackeln = arbeit ? Math.sin(arbeit.zeit * 45) * 3 : 0;
     oval(b.x + 9, b.y + 10, b.r, b.r * 0.9, "rgba(10,20,5,0.3)");
     setze(art, b.x + wackeln, b.y, b.r / 31);
+    if (b.befall !== null) zeichneKaefer(b);
     if (b === unterMaus) ring(b.x, b.y, b.r + 3, 1, "#ffd23f", 3);
   });
 }
@@ -1112,17 +1209,19 @@ function holztafel(x, y, b, h) {
 }
 
 function zeichneInventar() {
-  holztafel(8, 618, 530, 76);
+  holztafel(8, 618, 628, 76);
   schrift("Inventar", 64, 656, 18, "#f6e7c8", "center");
   const bilder = {
     samen: zeichneSamen,
     axt: (x, y) => zeichneAxt(x + 5, y - 8, 0.9),
     saege: zeichneSaege,
-    motorsaege: zeichneMotorsaege
+    motorsaege: zeichneMotorsaege,
+    mittel: zeichneMittel
   };
   FELDER.forEach((f, i) => {
     const x = feldX(i), y = 622;
-    const offen = f.id === "samen" ? samen > 0 : hat[f.id];
+    const anzahl = f.id === "samen" ? samen : f.id === "mittel" ? mittel : 0;
+    const offen = f.id === "samen" || f.id === "mittel" ? anzahl > 0 : hat[f.id];
     rechteck(x, y, 98, 68, offen ? "#f6e7c8" : "#b9ac93", 7);
     if (f.id === werkzeug) {                            // ausgewähltes Werkzeug
       ctx.strokeStyle = "#ffc61a";
@@ -1132,7 +1231,7 @@ function zeichneInventar() {
     ctx.globalAlpha = offen ? 1 : 0.55;
     bilder[f.id](x + 49, y + 27);
     ctx.globalAlpha = 1;
-    schrift(f.id === "samen" && samen > 0 ? f.name + " × " + samen : f.name, x + 49, y + 57, 14, "#2b1c0c", "center");
+    schrift(anzahl > 0 ? f.name + " × " + anzahl : f.name, x + 49, y + 57, 14, "#2b1c0c", "center");
     if (!offen) {                                       // Schloss
       ctx.strokeStyle = "#3a3a3a";
       ctx.lineWidth = 2.5;
