@@ -318,7 +318,7 @@ function naechsterBaum(von) {
 function gehe(figur, tempo, naehe, dt) {
   const dx = figur.ziel.x - figur.x, dy = figur.ziel.y - figur.y;
   const d = Math.hypot(dx, dy);
-  if (d <= naehe) return true;
+  if (d <= naehe + 0.5) return true;      // Spielraum, sonst bleibt man durch Rundung hängen
   const s = Math.min(tempo * dt, d - naehe);
   figur.x += dx / d * s;
   figur.y += dy / d * s;
