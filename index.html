@@ -991,23 +991,98 @@ function zeichneArbeiter() {
 
 function zeichneHarvester() {
   if (!harvester) return;
-  const h = harvester, x = h.x, y = h.y;
-  oval(x + 8, y + 10, 36, 28, "rgba(0,0,0,0.3)");
-  for (const dy of [-23, 13]) {                                   // Raupen
-    rechteck(x - 32, y + dy, 64, 11, "#1d1d1d", 5);
-    for (let i = -26; i < 30; i += 8) linie(x + i, y + dy + 2, x + i, y + dy + 9, "#555", 2);
+  const h = harvester;
+  const arbeit = aktionen.find(a => a.wer === h);
+
+  // Die Maschine dreht sich langsam in Fahrtrichtung
+  const soll = h.ziel ? Math.atan2(h.ziel.y - h.y, h.ziel.x - h.x) : (h.winkel ?? Math.PI);
+  const drehung = Math.atan2(Math.sin(soll - (h.winkel ?? soll)), Math.cos(soll - (h.winkel ?? soll)));
+  h.winkel = (h.winkel ?? soll) + drehung * 0.15;
+
+  ctx.save();
+  ctx.translate(h.x, h.y);
+
+  ctx.save();                                                   // Schatten
+  ctx.translate(7, 9);
+  ctx.rotate(h.winkel);
+  rechteck(-44, -27, 86, 54, "rgba(0,0,0,0.28)", 14);
+  ctx.restore();
+
+  ctx.rotate(h.winkel);                                         // ab hier: vorne = rechts
+  const rollen = (h.weg || 0) % 6;
+  for (const x of [-33, -16, 12, 29]) {                         // acht Räder mit Stollenprofil
+    for (const y of [-21, 21]) {
+      rechteck(x - 8, y - 7, 16, 14, "#121212", 4);
+      for (let i = -6 + rollen; i < 7; i += 6) linie(x + i, y - 6, x + i - 2, y + 6, "#3b3b3b", 2);
+    }
   }
-  rechteck(x - 27, y - 15, 54, 30, verlauf(ctx, 0, y - 15, 0, y + 15, ["#2f8f3a", "#53c15c", "#1f6328"]), 7);
-  rechteck(x - 4, y - 11, 22, 22, verlauf(ctx, x - 4, 0, x + 18, 0, ["#bfe3f5", "#2d4a5e"]), 4);
-  if (h.ziel) {                                                   // Kranarm
-    const w = Math.atan2(h.ziel.y - y, h.ziel.x - x);
-    const l = Math.min(Math.hypot(h.ziel.x - x, h.ziel.y - y), 62);
-    const kx = x + Math.cos(w) * l, ky = y + Math.sin(w) * l;
-    linie(x - 10, y, kx, ky, "#c99400", 8);
-    linie(x - 10, y, kx, ky, "#ffd23f", 4);
-    kreis(kx, ky, 9, "#333");
+  for (const x of [-24.5, 20.5]) rechteck(x - 12, -17, 24, 34, "#2b2d2f", 4);   // Achsen (Bogies)
+
+  const lack = verlauf(ctx, 0, -15, 0, 15, ["#1d5a28", "#3f9a45", "#1d5a28"]);
+  rechteck(-42, -15, 34, 30, lack, 6);                          // Motorhaube hinten
+  for (let x = -37; x <= -25; x += 4) linie(x, -9, x, 9, "#12361a", 2);         // Lüftungsgitter
+  kreis(-15, -9, 3.5, "#c9ccd1");                               // Auspuff
+  kreis(-15, -9, 2, "#1a1a1a");
+  rechteck(-9, -6, 9, 12, "#222", 3);                           // Knickgelenk
+  rechteck(-1, -16, 40, 32, lack, 7);                           // Vorderwagen
+  rechteck(34, -14, 6, 28, "#f2c200", 2);                       // Warnstreifen
+  for (let y = -12; y < 12; y += 8) linie(34, y, 39, y + 4, "#1a1a1a", 2);
+
+  rechteck(2, -13, 24, 26, "#1a2a20", 6);                       // Kabine
+  rechteck(4, -11, 20, 22, verlauf(ctx, 4, -11, 24, 11, ["#e4f6ff", "#6f9fbb", "#24414f"]), 5);
+  rechteck(6, -8, 13, 16, "#2f7d38", 4);                        // Dach
+  linie(20, -9, 23, 5, "rgba(255,255,255,0.8)", 1.5);
+  for (const y of [-11, 11]) rechteck(25, y - 2.5, 4, 5, "#fff2b0", 1);         // Scheinwerfer
+  if (h.an) {                                                   // Rundumleuchte
+    kreis(8, 0, 6, `rgba(255,165,30,${0.25 + 0.2 * Math.sin(performance.now() / 120)})`);
+    kreis(8, 0, 3, "#ffa51f");
   }
-  kreis(x - 10, y, 7, "#333");
+  ctx.restore();
+
+  // Kran: zwei Gelenkarme bis zum Harvesterkopf
+  const c = Math.cos(h.winkel), s = Math.sin(h.winkel);
+  const bx = h.x + c * 29, by = h.y + s * 29;                   // Fuß des Krans
+  const kx = arbeit ? h.ziel.x : h.x + c * 66;                  // Kopf: am Baum oder eingefahren
+  const ky = arbeit ? h.ziel.y : h.y + s * 66;
+  const d = Math.max(1, Math.hypot(kx - bx, ky - by));
+  const knick = Math.sqrt(Math.max(0, 30 * 30 - d * d / 4));    // Ellbogen (Armlänge je 30)
+  const ex = (bx + kx) / 2 - (ky - by) / d * knick;
+  const ey = (by + ky) / 2 + (kx - bx) / d * knick;
+  for (const [x1, y1, x2, y2, dick] of [[bx, by, ex, ey, 9], [ex, ey, kx, ky, 7]]) {
+    linie(x1 + 4, y1 + 6, x2 + 4, y2 + 6, "rgba(0,0,0,0.25)", dick);
+    linie(x1, y1, x2, y2, "#5c4700", dick + 2);
+    linie(x1, y1, x2, y2, "#f2c200", dick - 1);
+    linie(x1, y1 - 1, x2, y2 - 1, "#ffe680", 1.5);
+  }
+  linie(bx + c * 4, by + s * 4, (ex + kx) / 2, (ey + ky) / 2, "#d5d8dc", 2.5);  // Hydraulik
+  for (const [x, y, r] of [[bx, by, 7], [ex, ey, 5.5]]) {
+    kreis(x, y, r, "#2b2d2f");
+    kreis(x, y, r * 0.4, "#c9ccd1");
+  }
+
+  // Harvesterkopf: Greifer, Vorschubwalzen und Sägeschwert
+  ctx.save();
+  ctx.translate(kx, ky);
+  ctx.rotate(Math.atan2(ky - ey, kx - ex));
+  const offen = arbeit ? 0 : 4;
+  for (const seite of [-1, 1]) {
+    ctx.strokeStyle = "#1d1d1d";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, seite * 8);
+    ctx.quadraticCurveTo(8, seite * (18 + offen), 15, seite * (5 + offen));
+    ctx.stroke();
+    rechteck(-2, seite * 7 - 3, 9, 6, "#555a60", 2);
+    for (let i = 0; i < 4; i++) linie(i * 2.4 - 1, seite * 7 - 3, i * 2.4 - 1, seite * 7 + 3, "#1d1d1d", 1);
+  }
+  rechteck(-11, -8, 11, 16, "#d93a2b", 3);
+  if (arbeit) {                                                 // die Säge fährt aus
+    const aus = Math.min(1, arbeit.zeit / arbeit.dauer) * 20;
+    rechteck(1, 10 - aus, 4, 16, "#e4e7ea", 2);
+    linie(3, 11 - aus, 3, 24 - aus, "#555", 1);
+  }
+  ctx.restore();
 }
 
 function zeichneHaufen() {
