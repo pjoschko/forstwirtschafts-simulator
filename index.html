@@ -13,11 +13,18 @@
     display: block;
     touch-action: manipulation;
   }
-  #shop {
+  .overlay {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     background: rgba(0,0,0,0.55); font: bold 17px "Segoe UI", sans-serif;
   }
-  #shop[hidden] { display: none; }
+  .overlay[hidden] { display: none; }
+  #landkarte { display: block; width: 100%; max-height: 70vh; background: #e8dcc0; }
+  #landkarte text { font-weight: bold; text-anchor: middle; fill: #1d1206; paint-order: stroke; stroke: #fff4d8; stroke-width: 6px; pointer-events: none; }
+  .land { cursor: pointer; }
+  .land:hover polygon, .land:hover circle, .land:focus polygon, .land:focus circle { filter: brightness(1.15); }
+  .breit { width: min(760px, 94vw); }
+  .endtext { padding: 20px; text-align: center; }
+  .endtext button { margin-top: 16px; font: inherit; padding: 10px 24px; border: 0; border-radius: 8px; background: #5c3d20; color: #fff4d8; cursor: pointer; }
   .fenster {
     width: min(620px, 94vw); max-height: 94vh; overflow: auto;
     background: #f6e7c8; color: #2b1c0c; border: 6px solid #5c3d20; border-radius: 12px;
@@ -40,11 +47,26 @@
 <body>
 <canvas id="spiel" aria-label="Forstwirtschafts-Simulator"></canvas>
 
-<div id="shop" hidden>
+<div id="shop" class="overlay" hidden>
   <div class="fenster" role="dialog" aria-label="Shop">
     <div class="kopf">Shop <button id="shopZu" aria-label="Schließen">✕</button></div>
     <div id="waren"></div>
     <div class="meldung" id="meldung"></div>
+  </div>
+</div>
+
+<div id="karte" class="overlay" hidden>
+  <div class="fenster breit" role="dialog" aria-label="Karte">
+    <div class="kopf">Karte <button id="karteZu" aria-label="Schließen">✕</button></div>
+    <svg id="landkarte" viewBox="300 180 1170 930"></svg>
+    <div class="meldung" id="kartenMeldung"></div>
+  </div>
+</div>
+
+<div id="ende" class="overlay" hidden>
+  <div class="fenster" role="alertdialog" aria-label="Verloren">
+    <div class="kopf">Verloren!</div>
+    <div class="endtext"><div id="endeText"></div><button id="neustart">Neu starten</button></div>
   </div>
 </div>
 
@@ -71,6 +93,7 @@ const KUTSCHE_START = 530;               // Warteplatz neben dem Haufen
 const KUTSCHE_ZIEL = STRASSE.x + 130;    // Abladeplatz an der Straße
 const BAND_ENDE = STRASSE.x + 72;
 const SHOP_KNOPF = { x: 8, y: 90, b: 108, h: 38 };
+const KARTE_KNOPF = { x: 8, y: 134, b: 108, h: 38 };
 const FELDER = [
   { id: "samen", name: "Samen" }, { id: "axt", name: "Axt" },
   { id: "saege", name: "Säge" }, { id: "motorsaege", name: "Motorsäge" }
@@ -82,7 +105,7 @@ const ctx = canvas.getContext("2d");
 const shop = document.getElementById("shop");
 
 // ===== Spielzustand =====
-const baeume = [];
+let baeume = [];                // die Bäume des aktuellen Grundstücks
 let coins = 0;
 let haufen = 0;                 // Bäume, die auf dem Haufen liegen
 let samen = 0;
@@ -97,21 +120,23 @@ const band = [];                // x-Positionen der Stämme auf dem Förderband
 let bandPause = 0, bandLauf = 0;
 const fliegende = [];           // Stämme auf dem Weg zum Haufen
 const texte = [];               // aufsteigende Texte ("+100")
-let hinweis = { text: "Klicke auf einen Baum, um ihn zu fällen. Mit E öffnest du den Shop.", zeit: 6 };
+let hinweis = { text: "Klicke auf einen Baum, um ihn zu fällen. E öffnet den Shop, Q die Karte.", zeit: 6 };
 let maus = { x: -1, y: -1 };
 
-// Einfacher Zufall mit festem Startwert: der Wald sieht immer gleich aus
+// Einfacher Zufall mit festem Startwert: jedes Grundstück sieht immer gleich aus
 let saat = 7;
 function zufall() {
   saat = (saat * 16807) % 2147483647;
   return saat / 2147483647;
 }
 
-function waldPflanzen() {
+function waldPflanzen(nr) {
+  const liste = [];
+  saat = 7 + nr * 1009;
   const reihen = [75, 150, 225, 425, 500, 575];
   for (const y of reihen) {
     for (let i = 0; i < 10; i++) {
-      baeume.push({
+      liste.push({
         x: 265 + i * 75 + (zufall() - 0.5) * 16,
         y: y + (zufall() - 0.5) * 12,
         r: 26 + zufall() * 8,
@@ -121,12 +146,13 @@ function waldPflanzen() {
       });
     }
   }
+  return liste;
 }
 
-function waldGesundheit() {
-  const summe = baeume.reduce((s, b) =>
+function waldGesundheit(liste = baeume) {
+  const summe = liste.reduce((s, b) =>
     s + (b.steht ? 1 : b.wachstum === null ? 0 : 0.3 + 0.7 * b.wachstum), 0);
-  return summe / baeume.length;
+  return summe / liste.length;
 }
 
 function zeigeHinweis(text) {
@@ -163,6 +189,11 @@ function aufShopKnopf(p) {
   return p.x >= k.x && p.x <= k.x + k.b && p.y >= k.y && p.y <= k.y + k.h;
 }
 
+function aufKarteKnopf(p) {
+  const k = KARTE_KNOPF;
+  return p.x >= k.x && p.x <= k.x + k.b && p.y >= k.y && p.y <= k.y + k.h;
+}
+
 const spielerFaellt = () => aktionen.some(a => a.wer === "spieler");
 
 function beginneFaellen(baum, wer, art) {
@@ -181,6 +212,7 @@ canvas.addEventListener("pointerdown", e => {
   maus = p;
 
   if (aufShopKnopf(p)) { shopOeffnen(); return; }
+  if (aufKarteKnopf(p)) { karteOeffnen(); return; }
 
   const feld = FELDER.findIndex((f, i) => p.x >= feldX(i) && p.x <= feldX(i) + 98 && p.y >= 622 && p.y <= 690);
   if (feld >= 0) {
@@ -219,9 +251,11 @@ canvas.addEventListener("pointerdown", e => {
 });
 
 window.addEventListener("keydown", e => {
-  if (e.repeat) return;
-  if (e.key.toLowerCase() === "e") shop.hidden ? shopOeffnen() : shopSchliessen();
-  else if (e.key === "Escape") shopSchliessen();
+  if (e.repeat || verloren) return;
+  const taste = e.key.toLowerCase();
+  if (taste === "e") { karteSchliessen(); shop.hidden ? shopOeffnen() : shopSchliessen(); }
+  else if (taste === "q") karte.hidden ? karteOeffnen() : karteSchliessen();
+  else if (e.key === "Escape") { shopSchliessen(); karteSchliessen(); }
 });
 
 // ===== Shop =====
@@ -232,7 +266,7 @@ const WAREN = [
   { id: "harvester", name: "Harvester", info: "Fällt von selbst Bäume" },
   { id: "arbeiter", name: "Arbeiter", info: "Arbeitet mit deinem ausgewählten Werkzeug" },
   { id: "samen", name: "Baumsamen", info: "Auf einen Baumstumpf pflanzen" },
-  { id: "grundstueck", name: "Grundstück", info: "Kommt bald" }
+  { id: "grundstueck", name: "Grundstück", info: "Auf der Karte kaufen (Q)" }
 ];
 
 function shopOeffnen() {
@@ -262,7 +296,7 @@ function shopZeichnen() {
         arbeiter.length >= MAX_ARBEITER, () => arbeiter.push({ x: HAUFEN.x, y: HAUFEN.y, ziel: null, zeit: 0, weg: 0 }));
       if (arbeiter.length) zeile("Einen Arbeiter entlassen", "", "", false, entlassen);
     } else if (w.id === "grundstueck") {
-      zeile(w.name, w.info, "–", true, () => {});
+      zeile(w.name, w.info, "ab 50 Coins", false, karteOeffnen);
     } else if (w.id === "harvester" && harvester) {
       zeile(w.name, harvester.an ? "Läuft. Klicken zum Ausschalten" : "Steht. Klicken zum Einschalten",
         harvester.an ? "an" : "aus", false, () => { harvester.an = !harvester.an; });
@@ -302,6 +336,129 @@ function entlassen() {
 
 document.getElementById("shopZu").onclick = shopSchliessen;
 shop.addEventListener("pointerdown", e => { if (e.target === shop) shopSchliessen(); });
+
+// ===== Karte und Grundstücke =====
+// Formen und Preise wie auf der Skizze. Grundstück 0 ist der Kreis in der Mitte (gehört dir schon).
+const GRUNDSTUECKE = [
+  { name: "Startwald", preis: 0, text: [928, 590] },
+  { name: "Nordwestwald", preis: 200, text: [480, 350],
+    punkte: "310,190 800,190 795,260 775,330 745,380 725,430 695,445 630,470 580,515 500,525 430,570 370,590 310,620" },
+  { name: "Nordwald", preis: 150, text: [975, 320],
+    punkte: "800,190 1228,190 1205,240 1195,290 1180,340 1150,370 1125,410 1085,440 1043,447 1000,440 950,455 900,450 850,465 800,470 760,450 695,445 725,430 745,380 775,330 795,260" },
+  { name: "Ostwald", preis: 500, text: [1260, 590],
+    punkte: "1228,190 1460,190 1460,890 1405,955 1410,995 1360,1010 1300,1000 1270,960 1240,945 1190,910 1170,850 1130,835 1105,810 1110,760 1085,745 1060,710 1065,650 1050,590 1060,530 1040,490 1043,447 1085,440 1125,410 1150,370 1180,340 1195,290 1205,240" },
+  { name: "Westwald", preis: 150, text: [480, 690],
+    punkte: "310,620 370,590 430,570 500,525 580,515 630,470 695,445 760,450 800,470 850,465 900,450 905,535 865,560 780,600 720,640 660,710 600,745 560,810 480,855 440,930 415,980 445,1010 495,1005 510,1040 495,1100 310,1100" },
+  { name: "Südwestwald", preis: 200, text: [650, 900],
+    punkte: "865,560 865,575 830,660 800,710 795,775 820,800 815,860 855,885 865,940 880,950 830,985 780,1100 495,1100 510,1040 495,1005 445,1010 415,980 440,930 480,855 560,810 600,745 660,710 720,640 780,600" },
+  { name: "Mittelwald", preis: 100, text: [950, 790],
+    punkte: "900,450 950,455 1000,440 1043,447 1040,490 1060,530 1050,590 1065,650 1060,710 1085,745 1110,760 1105,810 1095,885 1030,930 1025,915 930,925 880,950 865,940 855,885 815,860 820,800 795,775 800,710 830,660 865,575 865,560 905,535" },
+  { name: "Südwald", preis: 50, text: [905, 1020],
+    punkte: "880,950 930,925 1025,915 1030,930 1000,990 960,1100 780,1100 830,985" },
+  { name: "Südostwald", preis: 300, text: [1180, 1030],
+    punkte: "1030,930 1095,885 1105,810 1130,835 1170,850 1190,910 1240,945 1270,960 1300,1000 1360,1010 1410,995 1405,955 1460,890 1460,1100 960,1100 1000,990" }
+];
+const waelder = GRUNDSTUECKE.map(() => null);   // null = noch nicht gekauft
+let aktiv = 0;                                  // Grundstück, auf dem man gerade ist
+let verloren = false;
+
+const karte = document.getElementById("karte");
+const ende = document.getElementById("ende");
+const fensterOffen = () => !shop.hidden || !karte.hidden || verloren;
+
+function prozent(liste) {
+  return Math.ceil(waldGesundheit(liste) * 100);   // 0 % nur, wenn wirklich nichts mehr da ist
+}
+
+function karteOeffnen() {
+  shopSchliessen();
+  document.getElementById("kartenMeldung").textContent = "Klicke ein Grundstück an, um es zu kaufen oder hinzufahren.";
+  karteZeichnen();
+  karte.hidden = false;
+}
+
+function karteSchliessen() {
+  karte.hidden = true;
+}
+
+function karteZeichnen() {
+  const svg = document.getElementById("landkarte");
+  const teile = GRUNDSTUECKE.map((g, nr) => {
+    const wald = waelder[nr];
+    const p = wald ? prozent(wald) : 0;
+    const farbe = !wald ? "url(#gesperrt)" : p > 66 ? "#5da84f" : p > 33 ? "#d9b13b" : "#c4553f";
+    const [x, y] = g.text;
+    const form = g.punkte ? `<polygon points="${g.punkte}"` : `<circle cx="${x}" cy="${y}" r="68"`;
+    const klein = nr === 0 || g.preis === 50;
+    const zeile = wald ? p + " %" : g.preis + " Coins";
+    const schloss = wald || klein ? "" :
+      `<g transform="translate(${x},${y - 68})"><path d="M-11 0v-10a11 11 0 0 1 22 0v10" fill="none" stroke="#2b1c0c" stroke-width="5"/><rect x="-19" y="0" width="38" height="28" rx="4" fill="#2b1c0c"/></g>`;
+    return `<g class="land" data-nr="${nr}" tabindex="0" role="button" aria-label="${g.name}, ${zeile}">
+      ${form} fill="${farbe}" stroke="${nr === aktiv ? "#ffc61a" : "#3a2410"}" stroke-width="${nr === aktiv ? 11 : 6}"/>
+      ${schloss}
+      <text x="${x}" y="${y}" font-size="${klein ? 26 : 30}">${klein && !wald ? "🔒 " : ""}${nr === 0 ? "Start" : g.name}</text>
+      <text x="${x}" y="${y + 32}" font-size="${klein ? 28 : 36}">${zeile}</text>
+    </g>`;
+  });
+  // Der Startkreis liegt über den anderen Flächen, deshalb zuletzt zeichnen
+  teile.push(teile.shift());
+  svg.innerHTML = `<defs><pattern id="gesperrt" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+    <rect width="22" height="22" fill="#cdbf9f"/><rect width="22" height="7" fill="#a8997a"/></pattern></defs>` + teile.join("");
+}
+
+function grundstueckWaehlen(nr) {
+  const g = GRUNDSTUECKE[nr];
+  if (!waelder[nr]) {
+    if (coins < g.preis) {
+      document.getElementById("kartenMeldung").textContent = `${g.name}: Dir fehlen noch ${g.preis - coins} Coins.`;
+      return;
+    }
+    coins -= g.preis;
+    waelder[nr] = waldPflanzen(nr);
+    document.getElementById("kartenMeldung").textContent = `${g.name} gekauft! Klicke noch einmal, um hinzufahren.`;
+    karteZeichnen();
+    return;
+  }
+  if (nr !== aktiv) wechsle(nr);
+  karteSchliessen();
+}
+
+// Auf ein anderes Grundstück fahren: Ausrüstung, Arbeiter und Harvester kommen mit
+function wechsle(nr) {
+  for (const a of aktionen) if (arbeiter.includes(a.wer)) coins += ARBEITER_LOHN;   // angefangene Arbeit: Lohn zurück
+  aktionen.length = 0;
+  for (const b of baeume) b.besetzt = false;
+  for (const a of arbeiter) Object.assign(a, { x: HAUFEN.x, y: HAUFEN.y, ziel: null, zeit: 0 });
+  if (harvester) Object.assign(harvester, { x: 900, y: HAUFEN.y, ziel: null });
+  haufen += fliegende.length;
+  fliegende.length = 0;
+  aktiv = nr;
+  baeume = waelder[nr];
+  zeigeHinweis("Du bist jetzt hier: " + GRUNDSTUECKE[nr].name);
+}
+
+function pruefeVerloren() {
+  const nr = waelder.findIndex(w => w && waldGesundheit(w) === 0);
+  if (nr < 0) return;
+  verloren = true;
+  shopSchliessen();
+  karteSchliessen();
+  document.getElementById("endeText").textContent =
+    `Im Grundstück „${GRUNDSTUECKE[nr].name}“ ist die Waldgesundheit auf 0 gefallen.`;
+  ende.hidden = false;
+}
+
+karte.addEventListener("click", e => {
+  const land = e.target.closest(".land");
+  if (land) grundstueckWaehlen(+land.dataset.nr);
+});
+karte.addEventListener("keydown", e => {
+  const land = e.target.closest(".land");
+  if (land && (e.key === "Enter" || e.key === " ")) grundstueckWaehlen(+land.dataset.nr);
+});
+karte.addEventListener("pointerdown", e => { if (e.target === karte) karteSchliessen(); });
+document.getElementById("karteZu").onclick = karteSchliessen;
+document.getElementById("neustart").onclick = () => location.reload();
 
 // ===== Spiellogik =====
 function naechsterBaum(von) {
@@ -405,6 +562,7 @@ function bandBewegen(dt) {
 }
 
 function aktualisieren(dt) {
+  if (verloren) return;
   helferBewegen(dt);
 
   for (let i = aktionen.length - 1; i >= 0; i--) {
@@ -415,12 +573,16 @@ function aktualisieren(dt) {
       a.baum.steht = false;
       a.baum.besetzt = false;
       fliegende.push({ x: a.baum.x, y: a.baum.y, t: 0 });
+      const g = waldGesundheit();
+      if (g > 0 && g <= 0.2) zeigeHinweis("Achtung! Diesem Wald geht es schlecht. Pflanze neue Bäume!");
       if (a.wer !== "spieler") { a.wer.ziel = null; a.wer.zeit = 0; }
       aktionen.splice(i, 1);
     }
   }
 
-  for (const b of baeume) {
+  pruefeVerloren();
+
+  for (const b of waelder.flatMap(w => w || [])) {
     if (b.wachstum === null) continue;
     b.wachstum += dt / WACHSZEIT;
     if (b.wachstum >= 1) { b.wachstum = null; b.steht = true; }
@@ -667,7 +829,7 @@ function zeichneLandschaft() {
 function zeichneBaeume() {
   const unterMaus = spielerFaellt() ? null : baumBei(maus);
   baeume.forEach((b, i) => {
-    const art = SKIN.baeume[(i * 7 + Math.floor(i / 10)) % SKIN.baeume.length];
+    const art = SKIN.baeume[(i * 7 + Math.floor(i / 10) + aktiv) % SKIN.baeume.length];
     if (!b.steht) {
       setze(SKIN.stumpf, b.x, b.y);
       if (b.wachstum !== null) {                        // junger Baum wächst
@@ -986,7 +1148,7 @@ function zeichneGesundheit() {
   const g = waldGesundheit();
   const x = 660, y = 650, b = 300;
   holztafel(x - 20, 618, b + 40, 76);
-  schrift("Gesundheit des Waldes: " + Math.round(g * 100) + " %", x + b / 2, y - 16, 16, "#f6e7c8", "center");
+  schrift("Gesundheit " + GRUNDSTUECKE[aktiv].name + ": " + prozent(baeume) + " %", x + b / 2, y - 16, 16, "#f6e7c8", "center");
   rechteck(x, y, b, 18, "#2a1b0d", 9);
   const farben = g > 0.66 ? ["#6fd66f", "#1f7a35"] : g > 0.33 ? ["#ffd85a", "#b57f00"] : ["#ff7a66", "#9c2416"];
   if (g > 0) rechteck(x, y, b * g, 18, verlauf(ctx, 0, y, 0, y + 18, farben), 9);
@@ -1023,6 +1185,9 @@ function zeichnen() {
   holztafel(8, SHOP_KNOPF.y, 108, SHOP_KNOPF.h);
   schrift("Shop (E)", 62, SHOP_KNOPF.y + SHOP_KNOPF.h / 2 + 1, 16, "#f6e7c8", "center");
 
+  holztafel(8, KARTE_KNOPF.y, 108, KARTE_KNOPF.h);
+  schrift("Karte (Q)", 62, KARTE_KNOPF.y + KARTE_KNOPF.h / 2 + 1, 16, "#f6e7c8", "center");
+
   zeichneInventar();
   zeichneGesundheit();
 
@@ -1033,7 +1198,7 @@ function zeichnen() {
     schrift(hinweis.text, 600, 25, 18, "#fff", "center");
   }
 
-  canvas.style.cursor = baumBei(maus) || aufHaufen(maus) || aufShopKnopf(maus) || (samen > 0 && stumpfBei(maus)) ? "pointer" : "default";
+  canvas.style.cursor = baumBei(maus) || aufHaufen(maus) || aufShopKnopf(maus) || aufKarteKnopf(maus) || (samen > 0 && stumpfBei(maus)) ? "pointer" : "default";
 }
 
 // ===== Start =====
@@ -1048,12 +1213,12 @@ let letzteZeit = performance.now();
 function spielschleife(jetzt) {
   const dt = Math.max(0, Math.min((jetzt - letzteZeit) / 1000, 0.1));
   letzteZeit = jetzt;
-  if (shop.hidden) aktualisieren(dt);      // Spiel pausiert, solange der Shop offen ist
+  if (!fensterOffen()) aktualisieren(dt);  // Spiel pausiert, solange Shop oder Karte offen ist
   zeichnen();
   requestAnimationFrame(spielschleife);
 }
 
-waldPflanzen();
+waelder[0] = baeume = waldPflanzen(0);
 window.addEventListener("resize", groesseAnpassen);
 groesseAnpassen();
 requestAnimationFrame(spielschleife);
