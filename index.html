@@ -171,18 +171,41 @@ function aktualisieren(dt) {
 }
 
 // ===== Zeichnen =====
-function kreis(x, y, r, farbe) {
-  ctx.fillStyle = farbe;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
+function kreis(x, y, r, farbe, g = ctx) {
+  g.fillStyle = farbe;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
 }
 
-function rechteck(x, y, b, h, farbe, radius = 0) {
-  ctx.fillStyle = farbe;
-  ctx.beginPath();
-  ctx.roundRect(x, y, b, h, radius);
-  ctx.fill();
+function oval(x, y, rx, ry, farbe, dreh = 0, g = ctx) {
+  g.fillStyle = farbe;
+  g.beginPath();
+  g.ellipse(x, y, rx, ry, dreh, 0, Math.PI * 2);
+  g.fill();
+}
+
+function rechteck(x, y, b, h, farbe, radius = 0, g = ctx) {
+  g.fillStyle = farbe;
+  g.beginPath();
+  g.roundRect(x, y, b, h, radius);
+  g.fill();
+}
+
+function linie(x1, y1, x2, y2, farbe, dicke, g = ctx) {
+  g.strokeStyle = farbe;
+  g.lineWidth = dicke;
+  g.lineCap = "round";
+  g.beginPath();
+  g.moveTo(x1, y1);
+  g.lineTo(x2, y2);
+  g.stroke();
+}
+
+function verlauf(g, x1, y1, x2, y2, farben) {
+  const v = g.createLinearGradient(x1, y1, x2, y2);
+  farben.forEach((f, i) => v.addColorStop(i / (farben.length - 1), f));
+  return v;
 }
 
 function schrift(text, x, y, groesse = 18, farbe = "#222", ausrichtung = "left") {
@@ -193,216 +216,429 @@ function schrift(text, x, y, groesse = 18, farbe = "#222", ausrichtung = "left")
   ctx.fillText(text, x, y);
 }
 
-function stamm(x, y, laenge = 60) {
-  rechteck(x - laenge / 2, y - 7, laenge, 14, "#8a5a2b", 7);
-  kreis(x + laenge / 2 - 6, y, 6, "#d9b27c");
-  kreis(x + laenge / 2 - 6, y, 2.5, "#a9773f");
+// ===== Skins: werden einmal gezeichnet und dann nur noch kopiert =====
+const SCHAERFE = 2.5;
+function skin(b, h, malen) {
+  const c = document.createElement("canvas");
+  c.width = b * SCHAERFE;
+  c.height = h * SCHAERFE;
+  const g = c.getContext("2d");
+  g.scale(SCHAERFE, SCHAERFE);
+  malen(g);
+  return { bild: c, b, h };
+}
+
+function setze(s, x, y, massstab = 1, dreh = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(dreh);
+  ctx.drawImage(s.bild, -s.b * massstab / 2, -s.h * massstab / 2, s.b * massstab, s.h * massstab);
+  ctx.restore();
+}
+
+// Eigener Zufall für die Grafik, damit der Wald gleich angeordnet bleibt
+let gSaat = 99;
+function gz(von = 0, bis = 1) {
+  gSaat = (gSaat * 16807) % 2147483647;
+  return von + (gSaat / 2147483647) * (bis - von);
+}
+
+// Laubbaum von oben: viele Blattbüschel, Licht kommt von links oben
+function laubbaum(ton) {
+  return skin(90, 90, g => {
+    g.translate(45, 45);
+    for (let i = 0; i < 14; i++) {
+      const w = i / 14 * Math.PI * 2;
+      kreis(Math.cos(w) * 22, Math.sin(w) * 22, gz(9, 13), `hsl(${ton}, 48%, 17%)`, g);
+    }
+    kreis(0, 0, 25, `hsl(${ton}, 48%, 20%)`, g);
+    for (let i = 0; i < 750; i++) {
+      const w = gz(0, Math.PI * 2), d = Math.sqrt(gz()) * 31;
+      const x = Math.cos(w) * d, y = Math.sin(w) * d;
+      const licht = 30 - (x + y) * 0.38 + gz(-8, 8);
+      oval(x, y, gz(2, 3.6), gz(1.2, 2.2), `hsl(${ton + gz(-10, 10)}, 50%, ${licht}%)`, gz(0, 3), g);
+    }
+  });
+}
+
+// Fichte von oben: sternförmige Astkränze übereinander
+function fichte(ton) {
+  return skin(90, 90, g => {
+    g.translate(45, 45);
+    for (let ebene = 0; ebene < 5; ebene++) {
+      const r = 37 - ebene * 6.5, zacken = 15 - ebene;
+      const versatz = gz(0, 1);
+      for (let i = 0; i < zacken; i++) {
+        const w = versatz + i / zacken * Math.PI * 2;
+        const lx = Math.cos(w), ly = Math.sin(w);
+        const licht = 17 + ebene * 4 - (lx + ly) * 6;
+        const l = r * gz(0.88, 1.08);
+        g.fillStyle = `hsl(${ton}, 40%, ${licht}%)`;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(Math.cos(w - 0.3) * l * 0.6, Math.sin(w - 0.3) * l * 0.6);
+        g.lineTo(lx * l, ly * l);
+        g.lineTo(Math.cos(w + 0.3) * l * 0.6, Math.sin(w + 0.3) * l * 0.6);
+        g.fill();
+        linie(0, 0, lx * l * 0.85, ly * l * 0.85, `hsl(${ton}, 40%, ${licht + 9}%)`, 0.7, g);
+      }
+    }
+    kreis(0, 0, 2.5, `hsl(${ton}, 40%, 45%)`, g);
+  });
+}
+
+function jahresringe(g, x, y, rx, ry) {
+  oval(x, y, rx, ry, "#4a2f1a", 0, g);
+  oval(x, y, rx * 0.84, ry * 0.84, "#d8ae72", 0, g);
+  g.strokeStyle = "#a87b45";
+  g.lineWidth = 0.6;
+  for (const f of [0.6, 0.4, 0.2]) {
+    g.beginPath();
+    g.ellipse(x, y, rx * f, ry * f, 0, 0, Math.PI * 2);
+    g.stroke();
+  }
+}
+
+const SKIN = {
+  baeume: [laubbaum(95), laubbaum(112), laubbaum(78), fichte(140), fichte(155), fichte(125)],
+
+  stumpf: skin(36, 36, g => {
+    g.translate(18, 18);
+    for (let i = 0; i < 6; i++) {                       // Wurzeln
+      const w = i + gz(-0.3, 0.3);
+      linie(0, 0, Math.cos(w) * 15, Math.sin(w) * 15, "#5a3c22", 4, g);
+    }
+    jahresringe(g, 0, 0, 11, 11);
+    linie(0, 0, 7, 3, "#8a6236", 0.8, g);
+  }),
+
+  stamm: skin(68, 20, g => {
+    g.fillStyle = verlauf(g, 0, 2, 0, 18, ["#8c6640", "#6b4527", "#3a2414"]);
+    g.beginPath();
+    g.roundRect(3, 2, 60, 16, 5);
+    g.fill();
+    for (let i = 0; i < 45; i++) {                      // Rinde
+      const x = gz(5, 55), y = gz(4, 16);
+      linie(x, y, x + gz(3, 9), y + gz(-0.6, 0.6), gz() > 0.5 ? "#3c2514" : "#96714a", 0.8, g);
+    }
+    jahresringe(g, 61, 10, 5, 8);
+  }),
+
+  wiese: skin(BREITE, HOEHE, g => {
+    g.fillStyle = "#566b34";
+    g.fillRect(0, 0, BREITE, HOEHE);
+    for (let i = 0; i < 260; i++) {                     // Flecken
+      oval(gz(0, BREITE), gz(0, HOEHE), gz(12, 45), gz(8, 28),
+        `hsla(${gz(55, 105)}, 35%, ${gz(18, 38)}%, 0.22)`, gz(0, 3), g);
+    }
+    for (let i = 0; i < 6000; i++) {                    // Grashalme
+      const x = gz(0, BREITE), y = gz(0, HOEHE);
+      linie(x, y, x + gz(-2, 2), y - gz(2, 6), `hsl(${gz(65, 105)}, 42%, ${gz(22, 50)}%)`, 0.9, g);
+    }
+
+    // Asphaltstraße mit Seitenstreifen
+    const s = STRASSE;
+    g.fillStyle = "#8b7b5e";
+    g.fillRect(s.x - 8, 0, s.b + 16, 620);
+    g.fillStyle = "#47484a";
+    g.fillRect(s.x, 0, s.b, 620);
+    for (let i = 0; i < 2500; i++) {
+      g.fillStyle = `hsl(220, 3%, ${gz(18, 45)}%)`;
+      g.fillRect(s.x + gz(0, s.b - 1.5), gz(0, 620), 1.5, 1.5);
+    }
+    for (const x of [s.x + 4, s.x + s.b - 4]) linie(x, 0, x, 620, "#d9d9d2", 2, g);
+    for (let y = 8; y < 610; y += 36) linie(s.x + s.b / 2, y, s.x + s.b / 2, y + 16, "#d9d9d2", 3, g);
+
+    // Rückeweg aus Erde mit Fahrspuren, Steinen und Grasrand
+    const x0 = s.x + s.b, mitte = WEG.y + WEG.h / 2;
+    g.fillStyle = verlauf(g, 0, WEG.y, 0, WEG.y + WEG.h, ["#715334", "#96754c", "#715334"]);
+    g.fillRect(x0, WEG.y, BREITE - x0, WEG.h);
+    for (const y of [mitte - 19, mitte + 19]) {
+      g.fillStyle = "rgba(55,35,18,0.35)";
+      g.fillRect(x0, y - 6, BREITE - x0, 12);
+    }
+    for (let i = 0; i < 1400; i++) {
+      oval(gz(x0, BREITE), gz(WEG.y, WEG.y + WEG.h), gz(0.6, 2.4), gz(0.5, 1.6),
+        `hsl(${gz(28, 40)}, ${gz(15, 35)}%, ${gz(22, 62)}%)`, gz(0, 3), g);
+    }
+    for (let i = 0; i < 1100; i++) {
+      const x = gz(x0, BREITE), y = (i % 2 ? WEG.y : WEG.y + WEG.h) + gz(-3, 5);
+      linie(x, y, x + gz(-3, 3), y - gz(2, 7), `hsl(${gz(65, 100)}, 42%, ${gz(22, 42)}%)`, 1, g);
+    }
+  })
+};
+
+function stamm(x, y, laenge = 60, dreh = 0) {
+  setze(SKIN.stamm, x, y, laenge / 60, dreh);
 }
 
 function zeichneLandschaft() {
-  rechteck(0, 0, BREITE, HOEHE, "#e9efd9");
-
-  // Straße
-  rechteck(STRASSE.x, 0, STRASSE.b, 620, "#9a9a96");
-  ctx.strokeStyle = "#f4f4ee";
-  ctx.lineWidth = 3;
-  ctx.setLineDash([18, 16]);
-  ctx.beginPath();
-  ctx.moveTo(STRASSE.x + STRASSE.b / 2, 0);
-  ctx.lineTo(STRASSE.x + STRASSE.b / 2, 620);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Weg in den Wald
-  rechteck(STRASSE.x + STRASSE.b, WEG.y, BREITE - STRASSE.x - STRASSE.b, WEG.h, "#c29a63");
-  for (let i = 0; i < 140; i++) {
-    kreis(225 + (i * 137) % 765, WEG.y + 8 + (i * 53) % (WEG.h - 16), 2.2, "#7a5a35");
-  }
-  schrift("Weg", 940, WEG.y + WEG.h / 2, 18, "#4a3418", "center");
+  ctx.drawImage(SKIN.wiese.bild, 0, 0, BREITE, HOEHE);
 }
 
 function zeichneBaeume() {
   const unterMaus = faellen ? null : baumBei(maus);
-  for (const b of baeume) {
-    if (!b.steht) {                       // Baumstumpf
-      kreis(b.x, b.y, 11, "#8a5a2b");
-      kreis(b.x, b.y, 8, "#d9b27c");
-      kreis(b.x, b.y, 3, "#a9773f");
-      continue;
+  baeume.forEach((b, i) => {
+    if (!b.steht) {
+      setze(SKIN.stumpf, b.x, b.y);
+      return;
     }
     const wird = faellen && faellen.baum === b;
     const wackeln = wird ? Math.sin(faellen.zeit * 45) * 3 : 0;
-    kreis(b.x + wackeln + 3, b.y + 4, b.r, "rgba(0,0,0,0.18)");
-    kreis(b.x + wackeln, b.y, b.r, b.farbe);
-    kreis(b.x + wackeln - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.5, "rgba(255,255,255,0.13)");
+    oval(b.x + 9, b.y + 10, b.r, b.r * 0.9, "rgba(10,20,5,0.3)");
+    setze(SKIN.baeume[(i * 7 + Math.floor(i / 10)) % SKIN.baeume.length], b.x + wackeln, b.y, b.r / 31);
     if (b === unterMaus) {
       ctx.strokeStyle = "#ffd23f";
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r + 2, 0, Math.PI * 2);
+      ctx.arc(b.x, b.y, b.r + 3, 0, Math.PI * 2);
       ctx.stroke();
     }
-  }
+  });
 
-  if (faellen) {                          // Fortschritt und Axt
+  if (faellen) {                          // Fortschritt, Späne und Axt
     const b = faellen.baum;
     ctx.strokeStyle = "#ffd23f";
     ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * faellen.zeit / FAELL_DAUER);
+    ctx.arc(b.x, b.y, b.r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * faellen.zeit / FAELL_DAUER);
     ctx.stroke();
+    for (let i = 0; i < 7; i++) {
+      const t = (faellen.zeit * 3 + i / 7) % 1, w = i * 2.4;
+      oval(b.x + Math.cos(w) * t * 40, b.y + Math.sin(w) * t * 40, 3, 1.5, "#e2bd83", w + t * 6);
+    }
     ctx.save();
     ctx.translate(b.x + b.r, b.y + 6);
     ctx.rotate(-0.6 + Math.abs(Math.sin(faellen.zeit * 10)) * -0.8);
-    zeichneAxt(0, -18, 1);
+    zeichneAxt(0, -18, 1.1);
     ctx.restore();
   }
 }
 
 function zeichneHaufen() {
   const { x, y } = HAUFEN;
-  if (haufen > 0 && aufHaufen(maus)) rechteck(x - 50, y - 38, 100, 76, "rgba(255,210,63,0.6)", 10);
-  if (haufen === 0) {
-    ctx.strokeStyle = "#6b4a24";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
-    ctx.strokeRect(x - 42, y - 28, 84, 56);
-    ctx.setLineDash([]);
+  if (haufen > 0 && aufHaufen(maus)) rechteck(x - 50, y - 38, 100, 76, "rgba(255,210,63,0.55)", 10);
+  if (haufen === 0) {                                   // zwei Unterlagehölzer
+    for (const dx of [-22, 22]) rechteck(x + dx - 4, y - 28, 8, 56, "#4f3620", 3);
+  } else {
+    oval(x + 5, y + 8, 44, 30, "rgba(20,10,0,0.25)");
   }
   // Höchstens 6 Stämme zeichnen, die Zahl zeigt den Rest
-  const plaetze = [[-22, 18], [0, 4], [22, 18], [-11, -10], [11, -10], [0, -24]];
-  const reihenfolge = [0, 2, 1, 3, 4, 5];
-  for (let i = 0; i < Math.min(haufen, 6); i++) {
-    const [dx, dy] = plaetze[reihenfolge[i]];
-    stamm(x + dx, y + dy, 44);
-  }
-  schrift("Haufen: " + haufen, x, y + 50, 16, "#222", "center");
+  const plaetze = [[-22, 18], [22, 18], [0, 6], [-11, -8], [11, -10], [0, -23]];
+  for (let i = 0; i < Math.min(haufen, 6); i++) stamm(x + plaetze[i][0], y + plaetze[i][1], 46);
+  rechteck(x - 44, y + 42, 88, 20, "rgba(25,20,10,0.75)", 10);
+  schrift("Haufen: " + haufen, x, y + 52, 14, "#fff", "center");
+}
+
+function zeichnePferd(laeuft, phase) {
+  // Ursprung in der Mitte des Pferdes, Kopf zeigt nach links
+  [[-13, -10, 0], [-13, 10, Math.PI], [13, -10, Math.PI], [13, 10, 0]].forEach(([bx, by, p]) => {
+    const schritt = laeuft ? Math.sin(phase + p) * 6 : 0;
+    linie(bx, by * 0.6, bx + schritt, by, "#5a2e12", 5);
+    kreis(bx + schritt - 2, by, 3, "#1d1209");
+  });
+  ctx.strokeStyle = "#1d1209";                          // Schweif
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(20, 0);
+  ctx.quadraticCurveTo(29, laeuft ? Math.sin(phase) * 7 : 0, 36, 2);
+  ctx.stroke();
+  const fell = verlauf(ctx, 0, -12, 0, 12, ["#5f3014", "#a5622f", "#5f3014"]);
+  oval(1, 0, 22, 11.5, fell);
+  oval(13, 0, 11, 12, fell);                            // Hinterteil
+  oval(-21, 0, 12, 6.5, fell);                          // Hals
+  oval(-34, 0, 9, 5, fell);                             // Kopf
+  oval(-41, 0, 4, 3.5, "#3b2010");                      // Maul
+  for (const s of [-1, 1]) oval(-30, s * 5, 3.5, 1.8, "#5f3014", s * 0.6);   // Ohren
+  linie(-30, 0, -11, 0, "#1d1209", 4);                  // Mähne
+  linie(-13, -10, -13, 10, "#222", 3);                  // Geschirr
+  kreis(-13, 0, 2, "#d9b23f");
 }
 
 function zeichneKutsche() {
   const x = kutsche.x, y = HAUFEN.y;
-  // Wagen
-  rechteck(x - 10, y - 16, 74, 32, "#6e4522", 4);
-  for (const rx of [x + 4, x + 50]) {
-    kreis(rx, y - 19, 9, "#333");
-    kreis(rx, y + 19, 9, "#333");
-  }
-  if (kutsche.beladen) stamm(x + 27, y, 64);
-  // Deichsel und Pferd (schaut in Fahrtrichtung zur Straße bzw. zurück)
-  ctx.strokeStyle = "#3b2a17";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x - 10, y);
-  ctx.lineTo(x - 30, y);
-  ctx.stroke();
   const laeuft = kutsche.zustand !== "wartet";
-  const wippen = laeuft ? Math.sin(x / 8) * 2 : 0;
+  const phase = x / 7;
+  oval(x + 30, y + 8, 44, 24, "rgba(20,10,0,0.25)");
+  linie(x - 45, y - 9, x - 8, y - 14, "#2b1c0e", 2);    // Zugstränge
+  linie(x - 45, y + 9, x - 8, y + 14, "#2b1c0e", 2);
+
+  for (const rx of [x + 6, x + 48]) {                   // Achsen und Räder von oben
+    linie(rx, y - 21, rx, y + 21, "#333", 4);
+    for (const ry of [y - 23, y + 23]) {
+      rechteck(rx - 11, ry - 4, 22, 8, "#2a1d10", 3);
+      rechteck(rx - 9, ry - 1.5, 18, 3, "#7d7f82", 1);
+      kreis(rx, ry, 2.5, "#b9bbbe");
+    }
+  }
+  rechteck(x - 8, y - 16, 72, 32, verlauf(ctx, 0, y - 16, 0, y + 16, ["#a9773f", "#8a5a2b", "#6a421d"]), 3);
+  for (const dy of [-8, 0, 8]) linie(x - 6, y + dy, x + 62, y + dy, "#5c3a1a", 1);
+  for (const dx of [-4, 26, 58]) {                      // Rungen
+    for (const dy of [-16, 16]) rechteck(x + dx - 2.5, y + dy - 3, 6, 6, "#3b2812", 1);
+  }
+  if (kutsche.beladen) stamm(x + 28, y, 66);
+
   ctx.save();
-  ctx.translate(x - 48, y + wippen);
+  ctx.translate(x - 45, y);
   if (kutsche.zustand === "zurueck") ctx.scale(-1, 1);
-  rechteck(-18, -11, 36, 22, "#7b3f16", 11);       // Körper
-  rechteck(-32, -6, 18, 12, "#7b3f16", 6);         // Kopf
-  rechteck(-20, -3, 20, 6, "#2b1608", 3);          // Mähne
-  rechteck(16, -3, 14, 6, "#2b1608", 3);           // Schweif
+  zeichnePferd(laeuft, phase);
   ctx.restore();
+  if (!laeuft) linie(x - 24, y, x - 8, y, "#3b2a17", 4);
 }
 
 function zeichneLaster() {
   const x = STRASSE.x + STRASSE.b / 2;
-  rechteck(x - 26, 395, 52, 40, "#5d6670", 8);     // Führerhaus
-  rechteck(x - 19, 422, 38, 9, "#bfe3f5", 3);
-  rechteck(x - 26, 245, 52, 145, "#4a4a46", 4);    // Ladefläche
+  oval(x + 10, 345, 32, 108, "rgba(0,0,0,0.25)");
+  for (const y of [258, 282, 358, 382, 424]) {          // Reifen
+    for (const dx of [-34, 24]) rechteck(x + dx, y - 10, 10, 20, "#141414", 3);
+  }
+  for (const dx of [-16, 10]) rechteck(x + dx, 244, 6, 158, "#2c2e31");      // Rahmen
+  for (const y of [247, 310, 384]) rechteck(x - 28, y, 56, 6, "#53575c", 1); // Querträger
+
   for (let i = 0; i < Math.min(lasterLadung, 12); i++) {
     const spalte = i % 3, reihe = Math.floor(i / 3);
-    rechteck(x - 23 + spalte * 16, 250 + reihe * 34, 14, 31, "#8a5a2b", 6);
-    kreis(x - 16 + spalte * 16, 256 + reihe * 34, 4, "#d9b27c");
+    stamm(x - 15 + spalte * 15, 265 + reihe * 37, 36, -Math.PI / 2);
   }
-  schrift("Laster", x, 455, 16, "#222", "center");
+  for (const y of [250, 313, 387]) {                    // Rungen
+    for (const dx of [-30, 24]) rechteck(x + dx, y - 4, 6, 8, "#c9ccd1", 2);
+  }
+
+  const lack = verlauf(ctx, x - 27, 0, x + 27, 0, ["#7d1710", "#d93a2b", "#7d1710"]);
+  rechteck(x - 27, 397, 54, 44, lack, 9);               // Führerhaus
+  rechteck(x - 19, 403, 38, 18, "rgba(255,255,255,0.14)", 4);
+  rechteck(x - 22, 424, 44, 11, verlauf(ctx, x - 22, 424, x + 22, 435, ["#2d4a5e", "#bfe3f5", "#2d4a5e"]), 3);
+  for (const dx of [-35, 29]) rechteck(x + dx, 420, 6, 10, "#1c1c1c", 2);    // Spiegel
+  for (const dx of [-20, 13]) rechteck(x + dx, 438, 7, 4, "#fff2b0", 1);     // Scheinwerfer
+  kreis(x, 399, 3.5, "#ffa51f");
+
+  rechteck(x - 30, 449, 60, 20, "rgba(25,20,10,0.75)", 10);
+  schrift("Laster", x, 459, 14, "#fff", "center");
 }
 
 function zeichneAxt(x, y, s) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
-  rechteck(-3, -6, 6, 36, "#a8752f", 3);
-  ctx.fillStyle = "#777e85";
+  rechteck(-3, -10, 6, 40, verlauf(ctx, -3, 0, 3, 0, ["#d29a52", "#a8752f", "#6e4a1c"]), 3);
+  rechteck(-3.5, 22, 7, 8, "#3b2812", 2);
+  ctx.fillStyle = verlauf(ctx, -20, -10, 8, 6, ["#f2f4f6", "#8b9299", "#3f454b"]);
   ctx.beginPath();
   ctx.moveTo(-4, -8);
   ctx.lineTo(-18, -14);
-  ctx.quadraticCurveTo(-23, -2, -18, 10);
-  ctx.lineTo(-4, 4);
+  ctx.quadraticCurveTo(-24, -2, -18, 11);
+  ctx.quadraticCurveTo(-10, 3, -4, 4);
   ctx.lineTo(7, 3);
   ctx.lineTo(7, -7);
   ctx.closePath();
   ctx.fill();
+  linie(-19, -11, -19, 8, "#fff", 1);
   ctx.restore();
 }
 
 function zeichneSaege(x, y) {
-  rechteck(x - 24, y - 6, 16, 20, "#a8752f", 4);
-  ctx.fillStyle = "#8a9096";
+  ctx.fillStyle = verlauf(ctx, x, y - 8, x, y + 14, ["#eef1f3", "#8a9096"]);
   ctx.beginPath();
-  ctx.moveTo(x - 8, y - 4);
-  ctx.lineTo(x + 26, y);
-  for (let i = 0; i < 7; i++) {
-    ctx.lineTo(x + 26 - i * 5 - 3, y + 14);
-    ctx.lineTo(x + 26 - i * 5 - 5, y + 9);
+  ctx.moveTo(x - 10, y - 7);
+  ctx.lineTo(x + 28, y);
+  ctx.lineTo(x + 28, y + 6);
+  for (let i = 0; i < 9; i++) {
+    ctx.lineTo(x + 26 - i * 4, y + 12);
+    ctx.lineTo(x + 24 - i * 4, y + 7);
   }
   ctx.closePath();
   ctx.fill();
+  rechteck(x - 28, y - 9, 20, 24, "#a8752f", 6);        // Holzgriff
+  rechteck(x - 23, y - 3, 9, 12, "#4a2f14", 4);
+  kreis(x - 11, y - 2, 1.5, "#e0c060");
+  kreis(x - 11, y + 8, 1.5, "#e0c060");
 }
 
 function zeichneMotorsaege(x, y) {
-  rechteck(x - 24, y - 8, 26, 22, "#333", 7);
-  rechteck(x, y - 3, 28, 13, "#8a9096", 6);
-  ctx.strokeStyle = "#333";
+  ctx.strokeStyle = "#222";                             // Bügelgriff
   ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(x - 12, y - 8, 9, Math.PI, 0);
+  ctx.arc(x - 12, y - 6, 11, Math.PI, 0);
+  ctx.stroke();
+  rechteck(x - 2, y - 2, 32, 12, "#3c4044", 6);         // Schwert mit Kette
+  rechteck(x, y, 28, 8, verlauf(ctx, x, y, x, y + 8, ["#f2f4f6", "#8a9096"]), 4);
+  for (let i = 0; i < 8; i++) {
+    kreis(x + 2 + i * 3.6, y - 2, 1.1, "#222");
+    kreis(x + 2 + i * 3.6, y + 10, 1.1, "#222");
+  }
+  rechteck(x - 26, y - 7, 28, 21, verlauf(ctx, 0, y - 7, 0, y + 14, ["#ff9a33", "#e8630a", "#8f3a00"]), 6);
+  rechteck(x - 30, y - 1, 7, 12, "#222", 3);
+  kreis(x - 12, y + 4, 5, "#2a2a2a");
+  kreis(x - 12, y + 4, 2, "#999");
+}
+
+function zeichneSamen(x, y) {
+  ctx.fillStyle = verlauf(ctx, x - 16, 0, x + 16, 0, ["#8d7245", "#cdb07a", "#8d7245"]);
+  ctx.beginPath();                                      // Saatgutsack
+  ctx.moveTo(x - 9, y - 12);
+  ctx.quadraticCurveTo(x - 24, y + 18, x - 12, y + 18);
+  ctx.lineTo(x + 12, y + 18);
+  ctx.quadraticCurveTo(x + 24, y + 18, x + 9, y - 12);
+  ctx.fill();
+  rechteck(x - 10, y - 16, 20, 6, "#b39660", 2);
+  linie(x - 9, y - 10, x + 9, y - 10, "#5a3c1c", 2);
+  oval(x - 4, y + 5, 7, 3.5, "#2f7a36", -0.6);
+  oval(x + 5, y + 2, 7, 3.5, "#48993f", 0.6);
+  linie(x, y + 13, x, y + 4, "#2f7a36", 1.5);
+  for (const dx of [17, 23, 20]) oval(x + dx, y + 14 + (dx % 3) * 2, 2.2, 1.6, "#6b4a24", dx);
+}
+
+function holztafel(x, y, b, h) {
+  rechteck(x, y, b, h, verlauf(ctx, 0, y, 0, y + h, ["#8a6238", "#5c3d20"]), 9);
+  for (let i = 1; i < 4; i++) linie(x + 5, y + h * i / 4, x + b - 5, y + h * i / 4 + 1, "rgba(30,15,0,0.25)", 1);
+  ctx.strokeStyle = "#3a2410";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, b, h, 9);
   ctx.stroke();
 }
 
 function zeichneInventar() {
-  schrift("Inventar", 20, 645, 18);
+  holztafel(8, 618, 530, 76);
+  schrift("Inventar", 64, 656, 18, "#f6e7c8", "center");
   const felder = [
-    { name: "Samen", offen: false, bild: (x, y) => { for (let i = 0; i < 12; i++) kreis(x - 18 + (i % 4) * 12, y - 10 + Math.floor(i / 4) * 10, 3, "#2a7d46"); } },
+    { name: "Samen", offen: false, bild: zeichneSamen },
     { name: "Axt", offen: true, bild: (x, y) => zeichneAxt(x + 5, y - 8, 0.9) },
     { name: "Säge", offen: false, bild: zeichneSaege },
     { name: "Motorsäge", offen: false, bild: zeichneMotorsaege }
   ];
   felder.forEach((f, i) => {
-    const x = 120 + i * 105, y = 625;
-    rechteck(x, y, 100, 68, f.offen ? "#fff8dc" : "#d6d6cc", 8);
-    ctx.strokeStyle = f.offen ? "#e0a800" : "#999";   // Axt ist ausgewählt
-    ctx.lineWidth = f.offen ? 4 : 2;
-    ctx.stroke();
-    ctx.globalAlpha = f.offen ? 1 : 0.4;
-    f.bild(x + 50, y + 28);
+    const x = 120 + i * 103, y = 622;
+    rechteck(x, y, 98, 68, f.offen ? "#f6e7c8" : "#b9ac93", 7);
+    if (f.offen) {                                      // Axt ist ausgewählt
+      ctx.strokeStyle = "#ffc61a";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = f.offen ? 1 : 0.55;
+    f.bild(x + 49, y + 27);
     ctx.globalAlpha = 1;
-    schrift(f.name, x + 50, y + 57, 14, "#222", "center");
+    schrift(f.name, x + 49, y + 57, 14, "#2b1c0c", "center");
     if (!f.offen) {                                     // Schloss
-      rechteck(x + 80, y + 14, 14, 11, "#555", 2);
-      ctx.strokeStyle = "#555";
+      ctx.strokeStyle = "#3a3a3a";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(x + 87, y + 14, 4.5, Math.PI, 0);
+      ctx.arc(x + 85, y + 14, 4.5, Math.PI, 0);
       ctx.stroke();
+      rechteck(x + 78, y + 14, 14, 11, "#3a3a3a", 2);
     }
   });
 }
 
 function zeichneGesundheit() {
   const g = waldGesundheit();
-  const x = 660, y = 655, b = 300;
-  schrift("Gesundheit des Waldes: " + Math.round(g * 100) + " %", x + b / 2, y - 16, 16, "#222", "center");
-  rechteck(x, y, b, 20, "#fff", 6);
-  const farbe = g > 0.66 ? "#2e9b4a" : g > 0.33 ? "#e0a800" : "#c0392b";
-  if (g > 0) rechteck(x, y, b * g, 20, farbe, 6);
-  ctx.strokeStyle = "#555";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x, y, b, 20);
-  schrift("schlecht", x, y + 32, 13);
-  schrift("gut", x + b, y + 32, 13, "#222", "right");
+  const x = 660, y = 650, b = 300;
+  holztafel(x - 20, 618, b + 40, 76);
+  schrift("Gesundheit des Waldes: " + Math.round(g * 100) + " %", x + b / 2, y - 16, 16, "#f6e7c8", "center");
+  rechteck(x, y, b, 18, "#2a1b0d", 9);
+  const farben = g > 0.66 ? ["#6fd66f", "#1f7a35"] : g > 0.33 ? ["#ffd85a", "#b57f00"] : ["#ff7a66", "#9c2416"];
+  if (g > 0) rechteck(x, y, b * g, 18, verlauf(ctx, 0, y, 0, y + 18, farben), 9);
+  schrift("schlecht", x, y + 30, 13, "#f6e7c8");
+  schrift("gut", x + b, y + 30, 13, "#f6e7c8", "right");
 }
 
 function zeichnen() {
@@ -412,14 +648,20 @@ function zeichnen() {
   zeichneHaufen();
   zeichneKutsche();
   for (const f of fliegende) {
-    stamm(f.x + (HAUFEN.x - f.x) * f.t, f.y + (HAUFEN.y - f.y) * f.t - Math.sin(f.t * Math.PI) * 60);
+    stamm(f.x + (HAUFEN.x - f.x) * f.t, f.y + (HAUFEN.y - f.y) * f.t - Math.sin(f.t * Math.PI) * 60,
+      60, Math.sin(f.t * Math.PI) * 0.5);
   }
-  for (const t of texte) schrift(t.text, t.x, t.y, 26, "#8a6400", "center");
+  for (const t of texte) {
+    schrift(t.text, t.x + 2, t.y + 2, 28, "rgba(0,0,0,0.6)", "center");
+    schrift(t.text, t.x, t.y, 28, "#ffd23f", "center");
+  }
 
   // Kontostand
-  rechteck(10, 10, 110, 74, "#fff8dc", 10);
-  schrift("Coins", 65, 30, 16, "#222", "center");
-  schrift("🪙 " + coins, 65, 60, 22, "#8a6400", "center");
+  holztafel(8, 8, 108, 74);
+  schrift("Coins", 62, 28, 16, "#f6e7c8", "center");
+  kreis(34, 58, 11, "#b8860b");
+  kreis(34, 58, 8.5, "#ffd23f");
+  schrift("" + coins, 80, 58, 22, "#ffd23f", "center");
 
   zeichneInventar();
   zeichneGesundheit();
